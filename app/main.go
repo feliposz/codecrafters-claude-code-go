@@ -49,6 +49,26 @@ func main() {
 				},
 			},
 		),
+		openai.ChatCompletionFunctionTool(
+			shared.FunctionDefinitionParam{
+				Name:        "Write",
+				Description: param.NewOpt("Write content to a file"),
+				Parameters: shared.FunctionParameters{
+					"type": "object",
+					"properties": map[string]any{
+						"file_path": map[string]any{
+							"type":        "string",
+							"description": "The path to the file to write to",
+						},
+						"content": map[string]any{
+							"type":        "string",
+							"description": "The content to write to the file",
+						},
+					},
+					"required": []string{"file_path", "content"},
+				},
+			},
+		),
 	}
 
 	messageHistory := []openai.ChatCompletionMessageParamUnion{
@@ -105,6 +125,26 @@ func main() {
 							panic(err)
 						}
 						fmt.Fprintln(os.Stderr, string(content))
+						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
+							OfTool: &openai.ChatCompletionToolMessageParam{
+								Content: openai.ChatCompletionToolMessageParamContentUnion{
+									OfString: openai.String(string(content)),
+								},
+								ToolCallID: toolCall.ID,
+							},
+						})
+					} else if toolCall.Function.Name == "Write" {
+						var args map[string]interface{}
+						err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
+						if err != nil {
+							panic(err)
+						}
+						file_path := args["file_path"].(string)
+						content := args["content"].(string)
+						err = os.WriteFile(file_path, []byte(content), 0o777)
+						if err != nil {
+							panic(err)
+						}
 						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
 							OfTool: &openai.ChatCompletionToolMessageParam{
 								Content: openai.ChatCompletionToolMessageParamContentUnion{
