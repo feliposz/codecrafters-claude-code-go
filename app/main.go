@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -72,5 +73,30 @@ func main() {
 		panic("No choices in response")
 	}
 
-	fmt.Print(resp.Choices[0].Message.Content)
+	for _, choice := range resp.Choices {
+		if len(choice.Message.ToolCalls) == 0 {
+			fmt.Print(resp.Choices[0].Message.Content)
+		}
+		for _, call := range choice.Message.ToolCalls {
+			if call.Type == "function" {
+				if call.Function.Name == "Read" {
+					var args map[string]interface{}
+					err := json.Unmarshal([]byte(call.Function.Arguments), &args)
+					if err != nil {
+						panic(err)
+					}
+					file_path := args["file_path"].(string)
+					content, err := os.ReadFile(file_path)
+					if err != nil {
+						panic(err)
+					}
+					fmt.Println(string(content))
+				} else {
+					panic("function not implemented")
+				}
+			} else {
+				panic("type not implemented")
+			}
+		}
+	}
 }
