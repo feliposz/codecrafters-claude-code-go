@@ -192,7 +192,7 @@ func handleWriteTool(arguments string) (string, error) {
 	if err != nil {
 		panic(err)
 	}
-	err = os.WriteFile(args.FilePath, []byte(args.Content), 0o777)
+	err = os.WriteFile(args.FilePath, []byte(args.Content), 0o644)
 	if err != nil {
 		panic(err)
 	}
