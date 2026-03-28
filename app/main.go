@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -178,36 +177,12 @@ func main() {
 							panic(err)
 						}
 						command := args["command"].(string)
-						commandArgs := strings.Split(command, " ")
-						path, err := exec.LookPath(commandArgs[0])
-						if err != nil {
-							panic(err)
-						}
-						var cmdStdout strings.Builder
-						var cmdStderr strings.Builder
-						cmd := exec.Cmd{
-							Path:   path,
-							Args:   commandArgs,
-							Stdout: &cmdStdout,
-							Stderr: &cmdStderr,
-						}
-						fmt.Fprintf(os.Stderr, "%+v\n", cmd)
-						err = cmd.Run()
-						if err != nil {
-							panic(err)
-						}
-
-						var result string
-						if cmd.ProcessState.Success() {
-							result = cmdStdout.String()
-						} else {
-							result = cmdStderr.String()
-						}
-
+						cmd := exec.Command("sh", "-c", command)
+						output, err := cmd.CombinedOutput()
 						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
 							OfTool: &openai.ChatCompletionToolMessageParam{
 								Content: openai.ChatCompletionToolMessageParamContentUnion{
-									OfString: openai.String(result),
+									OfString: openai.String(string(output)),
 								},
 								ToolCallID: toolCall.ID,
 							},
