@@ -104,6 +104,9 @@ func main() {
 	const LIMIT = 10
 
 	for range LIMIT {
+		if shouldStop {
+			break
+		}
 		resp, err := client.Chat.Completions.New(context.Background(),
 			openai.ChatCompletionNewParams{
 				Model:    "anthropic/claude-haiku-4.5",
@@ -129,78 +132,84 @@ func main() {
 				OfAssistant: choice.Message.ToParam().OfAssistant,
 			})
 			for _, toolCall := range choice.Message.ToolCalls {
-				if toolCall.Type == "function" {
-					if toolCall.Function.Name == "Read" {
-						var args map[string]interface{}
-						err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
-						if err != nil {
-							panic(err)
-						}
-						file_path := args["file_path"].(string)
-						content, err := os.ReadFile(file_path)
-						if err != nil {
-							panic(err)
-						}
-						fmt.Fprintln(os.Stderr, string(content))
-						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
-							OfTool: &openai.ChatCompletionToolMessageParam{
-								Content: openai.ChatCompletionToolMessageParamContentUnion{
-									OfString: openai.String(string(content)),
-								},
-								ToolCallID: toolCall.ID,
-							},
-						})
-					} else if toolCall.Function.Name == "Write" {
-						var args map[string]interface{}
-						err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
-						if err != nil {
-							panic(err)
-						}
-						file_path := args["file_path"].(string)
-						content := args["content"].(string)
-						err = os.WriteFile(file_path, []byte(content), 0o777)
-						if err != nil {
-							panic(err)
-						}
-						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
-							OfTool: &openai.ChatCompletionToolMessageParam{
-								Content: openai.ChatCompletionToolMessageParamContentUnion{
-									OfString: openai.String(string(content)),
-								},
-								ToolCallID: toolCall.ID,
-							},
-						})
-					} else if toolCall.Function.Name == "Bash" {
-						var args map[string]interface{}
-						err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
-						if err != nil {
-							panic(err)
-						}
-						command := args["command"].(string)
-						cmd := exec.Command("sh", "-c", command)
-						output, err := cmd.CombinedOutput()
-						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
-							OfTool: &openai.ChatCompletionToolMessageParam{
-								Content: openai.ChatCompletionToolMessageParamContentUnion{
-									OfString: openai.String(string(output)),
-								},
-								ToolCallID: toolCall.ID,
-							},
-						})
-					} else {
-						panic("function not implemented")
-					}
-				} else {
+				if toolCall.Type != "function" {
 					panic("type not implemented")
 				}
+				var result string
+				switch toolCall.Function.Name {
+				case "Read":
+					result, err = handleReadTool(toolCall.Function.Arguments)
+				case "Write":
+					result, err = handleWriteTool(toolCall.Function.Arguments)
+				case "Bash":
+					result, err = handleBashTool(toolCall.Function.Arguments)
+				default:
+					panic("function not implemented")
+				}
+
+				messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
+					OfTool: &openai.ChatCompletionToolMessageParam{
+						Content: openai.ChatCompletionToolMessageParamContentUnion{
+							OfString: openai.String(result),
+						},
+						ToolCallID: toolCall.ID,
+					},
+				})
 			}
 			if choice.FinishReason == "stop" {
 				shouldStop = true
 				break
 			}
 		}
-		if shouldStop {
-			break
-		}
 	}
+}
+
+type ReadArguments struct {
+	FilePath string `json:"file_path"`
+}
+
+func handleReadTool(arguments string) (string, error) {
+	var args ReadArguments
+	err := json.Unmarshal([]byte(arguments), &args)
+	if err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(args.FilePath)
+	if err != nil {
+		return "", err
+	}
+	return string(content), err
+}
+
+type WriteArguments struct {
+	FilePath string `json:"file_path"`
+	Content  string `json:"content"`
+}
+
+func handleWriteTool(arguments string) (string, error) {
+	var args WriteArguments
+	err := json.Unmarshal([]byte(arguments), &args)
+	if err != nil {
+		panic(err)
+	}
+	err = os.WriteFile(args.FilePath, []byte(args.Content), 0o777)
+	if err != nil {
+		panic(err)
+	}
+	return args.Content, nil
+}
+
+type BashArguments struct {
+	Command string `json:"command"`
+}
+
+func handleBashTool(arguments string) (string, error) {
+	var args BashArguments
+	err := json.Unmarshal([]byte(arguments), &args)
+	if err != nil {
+		panic(err)
+	}
+	cmd := exec.Command("sh", "-c", args.Command)
+	output, err := cmd.CombinedOutput()
+	return string(output), err
 }
