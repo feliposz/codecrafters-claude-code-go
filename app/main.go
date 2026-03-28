@@ -33,7 +33,89 @@ func main() {
 		panic("Env variable OPENROUTER_API_KEY not found")
 	}
 
-	availableTools := []openai.ChatCompletionToolUnionParam{
+	availableTools := getAvailableTools()
+
+	messageHistory := []openai.ChatCompletionMessageParamUnion{
+		{
+			OfUser: &openai.ChatCompletionUserMessageParam{
+				Content: openai.ChatCompletionUserMessageParamContentUnion{
+					OfString: openai.String(prompt),
+				},
+			},
+		},
+	}
+
+	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
+
+	shouldStop := false
+	const LOOP_LIMIT = 10
+
+	for range LOOP_LIMIT {
+		if shouldStop {
+			break
+		}
+		resp, err := client.Chat.Completions.New(context.Background(),
+			openai.ChatCompletionNewParams{
+				Model:    "anthropic/claude-haiku-4.5",
+				Messages: messageHistory,
+				Tools:    availableTools,
+			},
+		)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		if len(resp.Choices) == 0 {
+			panic("No choices in response")
+		}
+
+		for _, choice := range resp.Choices {
+			if len(choice.Message.ToolCalls) == 0 {
+				fmt.Println(resp.Choices[0].Message.Content)
+				shouldStop = true
+				break
+			}
+			messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
+				OfAssistant: choice.Message.ToParam().OfAssistant,
+			})
+			for _, toolCall := range choice.Message.ToolCalls {
+				if toolCall.Type != "function" {
+					panic("type not implemented")
+				}
+				var result string
+				switch toolCall.Function.Name {
+				case "Read":
+					result, err = handleReadTool(toolCall.Function.Arguments)
+				case "Write":
+					result, err = handleWriteTool(toolCall.Function.Arguments)
+				case "Bash":
+					result, err = handleBashTool(toolCall.Function.Arguments)
+				default:
+					panic("function not implemented")
+				}
+				if err != nil {
+					panic(err)
+				}
+
+				messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
+					OfTool: &openai.ChatCompletionToolMessageParam{
+						Content: openai.ChatCompletionToolMessageParamContentUnion{
+							OfString: openai.String(result),
+						},
+						ToolCallID: toolCall.ID,
+					},
+				})
+			}
+			if choice.FinishReason == "stop" {
+				shouldStop = true
+				break
+			}
+		}
+	}
+}
+
+func getAvailableTools() []openai.ChatCompletionToolUnionParam {
+	return []openai.ChatCompletionToolUnionParam{
 		openai.ChatCompletionFunctionTool(
 			shared.FunctionDefinitionParam{
 				Name:        "Read",
@@ -86,81 +168,6 @@ func main() {
 				},
 			},
 		),
-	}
-
-	messageHistory := []openai.ChatCompletionMessageParamUnion{
-		{
-			OfUser: &openai.ChatCompletionUserMessageParam{
-				Content: openai.ChatCompletionUserMessageParamContentUnion{
-					OfString: openai.String(prompt),
-				},
-			},
-		},
-	}
-
-	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
-
-	shouldStop := false
-	const LIMIT = 10
-
-	for range LIMIT {
-		if shouldStop {
-			break
-		}
-		resp, err := client.Chat.Completions.New(context.Background(),
-			openai.ChatCompletionNewParams{
-				Model:    "anthropic/claude-haiku-4.5",
-				Messages: messageHistory,
-				Tools:    availableTools,
-			},
-		)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
-		if len(resp.Choices) == 0 {
-			panic("No choices in response")
-		}
-
-		for _, choice := range resp.Choices {
-			if len(choice.Message.ToolCalls) == 0 {
-				fmt.Println(resp.Choices[0].Message.Content)
-				shouldStop = true
-				break
-			}
-			messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
-				OfAssistant: choice.Message.ToParam().OfAssistant,
-			})
-			for _, toolCall := range choice.Message.ToolCalls {
-				if toolCall.Type != "function" {
-					panic("type not implemented")
-				}
-				var result string
-				switch toolCall.Function.Name {
-				case "Read":
-					result, err = handleReadTool(toolCall.Function.Arguments)
-				case "Write":
-					result, err = handleWriteTool(toolCall.Function.Arguments)
-				case "Bash":
-					result, err = handleBashTool(toolCall.Function.Arguments)
-				default:
-					panic("function not implemented")
-				}
-
-				messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
-					OfTool: &openai.ChatCompletionToolMessageParam{
-						Content: openai.ChatCompletionToolMessageParamContentUnion{
-							OfString: openai.String(result),
-						},
-						ToolCallID: toolCall.ID,
-					},
-				})
-			}
-			if choice.FinishReason == "stop" {
-				shouldStop = true
-				break
-			}
-		}
 	}
 }
 
