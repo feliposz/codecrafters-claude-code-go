@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -66,6 +68,22 @@ func main() {
 						},
 					},
 					"required": []string{"file_path", "content"},
+				},
+			},
+		),
+		openai.ChatCompletionFunctionTool(
+			shared.FunctionDefinitionParam{
+				Name:        "Bash",
+				Description: param.NewOpt("Execute a shell command"),
+				Parameters: shared.FunctionParameters{
+					"type": "object",
+					"properties": map[string]any{
+						"command": map[string]any{
+							"type":        "string",
+							"description": "The command to execute",
+						},
+					},
+					"required": []string{"command"},
 				},
 			},
 		),
@@ -149,6 +167,47 @@ func main() {
 							OfTool: &openai.ChatCompletionToolMessageParam{
 								Content: openai.ChatCompletionToolMessageParamContentUnion{
 									OfString: openai.String(string(content)),
+								},
+								ToolCallID: toolCall.ID,
+							},
+						})
+					} else if toolCall.Function.Name == "Bash" {
+						var args map[string]interface{}
+						err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
+						if err != nil {
+							panic(err)
+						}
+						command := args["command"].(string)
+						commandArgs := strings.Split(command, " ")
+						path, err := exec.LookPath(commandArgs[0])
+						if err != nil {
+							panic(err)
+						}
+						var cmdStdout strings.Builder
+						var cmdStderr strings.Builder
+						cmd := exec.Cmd{
+							Path:   path,
+							Args:   commandArgs,
+							Stdout: &cmdStdout,
+							Stderr: &cmdStderr,
+						}
+						fmt.Fprintf(os.Stderr, "%+v\n", cmd)
+						err = cmd.Run()
+						if err != nil {
+							panic(err)
+						}
+
+						var result string
+						if cmd.ProcessState.Success() {
+							result = cmdStdout.String()
+						} else {
+							result = cmdStderr.String()
+						}
+
+						messageHistory = append(messageHistory, openai.ChatCompletionMessageParamUnion{
+							OfTool: &openai.ChatCompletionToolMessageParam{
+								Content: openai.ChatCompletionToolMessageParamContentUnion{
+									OfString: openai.String(result),
 								},
 								ToolCallID: toolCall.ID,
 							},
